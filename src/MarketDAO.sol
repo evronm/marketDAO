@@ -236,22 +236,10 @@ contract MarketDAO is ERC1155, ReentrancyGuard {
 
         uint256 tokenAmount = msg.value / tokenPrice;
 
-        // Handle token acquisition based on FLAG_MINT_TO_PURCHASE
-        if (!mintToPurchase()) {
-            // Default behavior: mint new tokens
-            _mint(msg.sender, GOVERNANCE_TOKEN_ID, tokenAmount, "");
-            tokenSupply[GOVERNANCE_TOKEN_ID] += tokenAmount;
-        } else {
-            // New behavior (when FLAG_MINT_TO_PURCHASE is set): transfer from DAO's token balance
-            require(
-                balanceOf(address(this), GOVERNANCE_TOKEN_ID) >= tokenAmount,
-                "Insufficient tokens available for purchase"
-            );
-            _safeTransferFrom(address(this), msg.sender, GOVERNANCE_TOKEN_ID, tokenAmount, "");
-        }
-
-        _addGovernanceTokenHolder(msg.sender);
-
+        // Checks-effects-interactions: record the vesting lock and holder status BEFORE
+        // sending tokens, because _mint/_safeTransferFrom call the buyer's
+        // onERC1155Received hook. Otherwise a contract buyer could create, support and
+        // claim votes on a proposal while the new tokens still look vested.
         // Always add a vesting schedule on purchase.
         // When vestingPeriod == 0, a minimum 1-block lock is used to ensure tokens
         // purchased after an election starts cannot inflate voting power via
@@ -288,6 +276,23 @@ contract MarketDAO is ERC1155, ReentrancyGuard {
 
             // Increment unvested counter (whether merged or new)
             totalUnvestedGovernanceTokens += tokenAmount;
+        }
+
+        _addGovernanceTokenHolder(msg.sender);
+
+        // Handle token acquisition based on FLAG_MINT_TO_PURCHASE
+        if (!mintToPurchase()) {
+            // Default behavior: mint new tokens
+            // Update supply before _mint: _mint calls the buyer's onERC1155Received
+            tokenSupply[GOVERNANCE_TOKEN_ID] += tokenAmount;
+            _mint(msg.sender, GOVERNANCE_TOKEN_ID, tokenAmount, "");
+        } else {
+            // New behavior (when FLAG_MINT_TO_PURCHASE is set): transfer from DAO's token balance
+            require(
+                balanceOf(address(this), GOVERNANCE_TOKEN_ID) >= tokenAmount,
+                "Insufficient tokens available for purchase"
+            );
+            _safeTransferFrom(address(this), msg.sender, GOVERNANCE_TOKEN_ID, tokenAmount, "");
         }
     }
     
